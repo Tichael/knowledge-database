@@ -1,0 +1,4 @@
+# Paths in YAML are resolved relative to this file.
+# Environment overrides: ORIGINALS_DIR and APP_STATE_DIR.
+originals_dir: ./examples/originals
+app_state_dir: ./data/app-state
