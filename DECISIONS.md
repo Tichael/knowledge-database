@@ -79,7 +79,7 @@ Living document recording what has been settled and what remains open. Updated t
 4. **Operations** (REST routes; more can be added later):
    - `search` — full-text search with filters (tags, etc.). **Unifies search + list/browse**: browsing = search with no query (sorted by recency/tags).
    - `get_item` — content + metadata + attachments.
-   - `create_item` — markdown + attachments.
+   - `create_item` — creates an item folder. Handles both **note-type items** (markdown + attachments) and **direct file items** (a single PDF/picture/video/etc. + `meta.yml`; no markdown required). Single-file folders are fine (see #1 §3).
    - `update_item` — includes adding/replacing attachments (no separate `add_attachment`).
    - `archive_item` — sets an `archived` flag in `meta.yml` (never deletes); excluded from default search/browse, still retrievable explicitly; git-committed like any change. (See #2 §7.)
    - Read version history.

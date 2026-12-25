@@ -95,7 +95,7 @@ knowledge-database/
 **Goal:** the "files as truth" layer is solid and the REST API is fully functional (testable via curl / agents, before any UI).
 
 **Scope (in):**
-- **Item CRUD:** `create_item`, `get_item`, `update_item`, `archive_item` (archive = `archived` flag in `meta.yml`, never deletion).
+- **Item CRUD:** `create_item` (note-type: markdown + attachments, OR direct file items: a single PDF/picture/video/etc. + `meta.yml`, no markdown required), `get_item`, `update_item`, `archive_item` (archive = `archived` flag in `meta.yml`, never deletion).
 - **meta.yml:** read/write, including `title`, `tags`, `summary`, `author`, `archived`, dates.
 - **File operations:** add/replace attachments; SHA-256 dedup + hard-links.
 - **Git versioning:** init repo over `originals_dir`; **auto-commit on every change** (app edits and detected external edits); dedicated commit identity; real author recorded when known. *(See risk note on Git timing.)*
