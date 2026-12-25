@@ -193,3 +193,8 @@ Living document recording what has been settled and what remains open. Updated t
    - Bind-mount originals + app-state directories via env vars / config.
    - **No reverse-proxy config included** in the image or repo — user manages their own proxy.
    - No `docker-compose.yml` required (user runs it on Unraid with their own orchestration).
+
+6. **CI/CD: GitHub Actions → GHCR.**
+   - Push the `main` image to GHCR; on PRs, run checks (lint, tests) and publish a PR-specific image for testing.
+   - Includes auto semver + PR title check.
+   - User implements, adapting their existing setup from another project (may land in M0 or M1).

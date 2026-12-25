@@ -72,6 +72,7 @@ knowledge-database/
 - Storage skeleton: scan `originals_dir`, recognize folder-per-item, parse `meta.yml`, assign immutable slug as item ID.
 - One REST endpoint: `GET /items` (list items from the filesystem, no search yet).
 - `Dockerfile` that builds and runs a minimal FastAPI responding to a health check.
+- **CI/CD (GitHub Actions → GHCR):** build the Docker image; on PRs run checks (lint, tests) and publish a PR-specific image for testing; push the `main` image to GHCR. Includes auto semver + PR title check. *(User to implement, adapting their existing setup from another project; may land in M0 or M1.)*
 
 **Out of scope:** search, writes, auth, UI, MCP, Git.
 
@@ -85,6 +86,7 @@ knowledge-database/
 - App boots in a container, reads config, lists items found on disk.
 - `meta.yml` of a sample item is correctly parsed.
 - A test folder of sample items can be pointed at via config.
+- CI workflow builds and pushes the image to GHCR; PRs get checks + a published PR image.
 
 **Risks:** low. This is deliberately thin; its purpose is to validate the skeleton.
 
