@@ -1,0 +1,211 @@
+name: Auto Release
+
+on:
+  push:
+    branches: ["main"]
+  workflow_dispatch:
+    inputs:
+      force:
+        description: "Create a release even when no relevant files changed"
+        required: false
+        type: boolean
+        default: false
+
+permissions:
+  contents: write
+  packages: write
+
+concurrency:
+  group: auto-release-${{ github.ref }}
+  cancel-in-progress: false
+
+jobs:
+  tag:
+    name: Compute and create release tag
+    if: ${{ github.ref == 'refs/heads/main' }}
+    runs-on: ubuntu-latest
+    outputs:
+      has_release: ${{ steps.tag.outputs.has_release }}
+      version: ${{ steps.tag.outputs.version }}
+      tag: ${{ steps.tag.outputs.tag }}
+    steps:
+      - uses: actions/checkout@v7
+        with:
+          fetch-depth: 0
+
+      - name: Configure git identity
+        run: |
+          git config user.name "github-actions[bot]"
+          git config user.email "github-actions[bot]@users.noreply.github.com"
+
+      - name: Compute and push tag
+        id: tag
+        env:
+          GITHUB_TOKEN: ${{ secrets.GITHUB_TOKEN }}
+          FORCE_RELEASE: ${{ github.event.inputs.force || false }}
+        run: |
+          set -euo pipefail
+
+          git fetch --tags --force
+          FORCE_RELEASE="${FORCE_RELEASE:-false}"
+
+          LAST_TAG=$(git tag --list 'v*' --sort=-version:refname | head -n 1 || true)
+          if [ -z "$LAST_TAG" ]; then
+            # An empty tree makes the initial diff include every relevant file,
+            # even when the root commit is also the current HEAD.
+            BASE_REF=$(git hash-object -t tree /dev/null)
+            LOG_RANGE="HEAD"
+            LAST_VERSION="0.1.0"
+            IS_INITIAL="true"
+          else
+            BASE_REF="$LAST_TAG"
+            LOG_RANGE="${BASE_REF}..HEAD"
+            LAST_VERSION="${LAST_TAG#v}"
+            IS_INITIAL="false"
+          fi
+
+          # CI and documentation changes do not constitute an application
+          # release. Add other release-relevant paths here as the project grows.
+          PATHS=(app tests pyproject.toml Dockerfile config.example.yaml examples)
+          CHANGED=$(git diff --name-only "$BASE_REF" HEAD -- "${PATHS[@]}" || true)
+          COMMITS=$(git log "$LOG_RANGE" --pretty=format:"%s" -- "${PATHS[@]}" || true)
+
+          if [ "$FORCE_RELEASE" != "true" ] && [ -z "$CHANGED" ]; then
+            echo "No release-relevant changes since ${BASE_REF}; skipping."
+            echo "has_release=false" >> "$GITHUB_OUTPUT"
+            echo "version=" >> "$GITHUB_OUTPUT"
+            echo "tag=" >> "$GITHUB_OUTPUT"
+            exit 0
+          fi
+
+          if [ "$IS_INITIAL" = "true" ]; then
+            NEXT_VERSION="0.1.0"
+          else
+            BUMP="patch"
+            while IFS= read -r MSG; do
+              [ -z "$MSG" ] && continue
+              if echo "$MSG" | grep -qiE '(BREAKING[[:space:]]CHANGE|!:)'; then
+                BUMP="major"
+                break
+              fi
+              if [ "$BUMP" != "major" ] && echo "$MSG" | grep -qiE '^feat(\(.+\))?!?:'; then
+                BUMP="minor"
+              fi
+            done <<< "$COMMITS"
+
+            IFS='.' read -r MAJOR MINOR PATCH <<< "$LAST_VERSION"
+            case "$BUMP" in
+              major) MAJOR=$((MAJOR + 1)); MINOR=0; PATCH=0 ;;
+              minor) MINOR=$((MINOR + 1)); PATCH=0 ;;
+              patch) PATCH=$((PATCH + 1)) ;;
+            esac
+            NEXT_VERSION="${MAJOR}.${MINOR}.${PATCH}"
+          fi
+
+          NEW_TAG="v${NEXT_VERSION}"
+          if git tag --list "$NEW_TAG" | grep -qx "$NEW_TAG"; then
+            echo "Tag ${NEW_TAG} already exists; skipping."
+            echo "has_release=false" >> "$GITHUB_OUTPUT"
+            echo "version=" >> "$GITHUB_OUTPUT"
+            echo "tag=" >> "$GITHUB_OUTPUT"
+            exit 0
+          fi
+
+          echo "Creating tag: ${NEW_TAG}"
+          git tag "$NEW_TAG"
+          git push origin "$NEW_TAG"
+
+          echo "has_release=true" >> "$GITHUB_OUTPUT"
+          echo "version=${NEXT_VERSION}" >> "$GITHUB_OUTPUT"
+          echo "tag=${NEW_TAG}" >> "$GITHUB_OUTPUT"
+
+  release:
+    name: Build & Release (${{ needs.tag.outputs.tag }})
+    needs: tag
+    if: needs.tag.outputs.has_release == 'true'
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@v7
+        with:
+          fetch-depth: 0
+          ref: refs/tags/${{ needs.tag.outputs.tag }}
+
+      - name: Ensure git tags are available
+        run: git fetch --tags --force
+
+      - name: Set up QEMU
+        uses: docker/setup-qemu-action@v4
+
+      - name: Set up Docker Buildx
+        uses: docker/setup-buildx-action@v4
+
+      - name: Log in to GitHub Container Registry
+        uses: docker/login-action@v4
+        with:
+          registry: ghcr.io
+          username: ${{ github.actor }}
+          password: ${{ secrets.GITHUB_TOKEN }}
+
+      - name: Docker metadata
+        id: meta
+        uses: docker/metadata-action@v6
+        with:
+          images: ghcr.io/${{ github.repository_owner }}/knowledge-database
+          tags: |
+            type=raw,value=${{ needs.tag.outputs.version }}
+            type=raw,value=latest
+
+      - name: Build and push multi-arch Docker image
+        uses: docker/build-push-action@v7
+        with:
+          context: .
+          platforms: linux/amd64,linux/arm64
+          push: true
+          tags: ${{ steps.meta.outputs.tags }}
+          labels: ${{ steps.meta.outputs.labels }}
+
+      - name: Generate release notes
+        env:
+          CURRENT_TAG: ${{ needs.tag.outputs.tag }}
+          VERSION: ${{ needs.tag.outputs.version }}
+          IMAGE_NAME: ghcr.io/${{ github.repository_owner }}/knowledge-database
+        run: |
+          set -euo pipefail
+
+          PREV_TAG=$(git tag --list 'v*' --sort=-version:refname | grep -v "^${CURRENT_TAG}$" | head -n 1 || true)
+          {
+            if [ -z "$PREV_TAG" ]; then
+              echo "## What's New"
+              echo "- Initial release of Knowledge Database (v${VERSION})"
+            else
+              COMMITS=$(git log "${PREV_TAG}..${CURRENT_TAG}" --pretty=format:"%s" | head -100 || true)
+              FEATURES=$(echo "$COMMITS" | grep -iE '^feat(\(.+\))?!?:' | sed 's/^/- /' || true)
+              FIXES=$(echo "$COMMITS" | grep -iE '^fix(\(.+\))?!?:' | sed 's/^/- /' || true)
+              OTHERS=$(echo "$COMMITS" | grep -ivE '^(feat|fix)(\(.+\))?!?:' | sed 's/^/- /' || true)
+
+              if [ -z "$FEATURES$FIXES$OTHERS" ]; then
+                echo "No code changes recorded; see the full commit history."
+              else
+                if [ -n "$FEATURES" ]; then printf "## What's New\n%s\n\n" "$FEATURES"; fi
+                if [ -n "$FIXES" ]; then printf "## Bug Fixes\n%s\n\n" "$FIXES"; fi
+                if [ -n "$OTHERS" ]; then printf "## Other Changes\n%s\n" "$OTHERS"; fi
+              fi
+            fi
+
+            echo ""
+            echo "### Container image"
+            echo '```bash'
+            echo "docker pull ${IMAGE_NAME}:${VERSION}"
+            echo "docker pull ${IMAGE_NAME}:latest"
+            echo '```'
+          } > release_notes.txt
+
+      - name: Create GitHub Release
+        env:
+          GITHUB_TOKEN: ${{ secrets.GITHUB_TOKEN }}
+          CURRENT_TAG: ${{ needs.tag.outputs.tag }}
+          VERSION: ${{ needs.tag.outputs.version }}
+        run: |
+          gh release create "$CURRENT_TAG" \
+            --title "Knowledge Database v${VERSION}" \
+            --notes-file release_notes.txt
